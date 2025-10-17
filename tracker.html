@@ -1,0 +1,206 @@
+<!-- tracker.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tracker App</title>
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-50 min-h-screen p-6 sm:p-10">
+  <div class="max-w-4xl mx-auto">
+    <header class="flex items-center justify-between mb-6">
+      <h1 class="text-2xl font-bold">Tracker</h1>
+      <div id="stats" class="text-sm text-gray-600"></div>
+    </header>
+
+    <form id="tracker-form" class="grid gap-2 grid-cols-1 sm:grid-cols-3 mb-4">
+      <input id="title" placeholder="Title" class="col-span-2 p-2 rounded border">
+      <input id="due" type="date" class="p-2 rounded border">
+      <textarea id="notes" placeholder="Notes (optional)" class="col-span-3 p-2 rounded border" rows="2"></textarea>
+      <input id="tags" placeholder="Tags (comma separated)" class="p-2 rounded border">
+      <div class="flex gap-2">
+        <button type="submit" class="px-3 py-2 rounded shadow bg-indigo-600 text-white">Add</button>
+        <button type="button" id="clear-form" class="px-3 py-2 rounded border">Clear</button>
+      </div>
+    </form>
+
+    <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+      <div class="flex gap-2 items-center">
+        <input id="search" placeholder="Search" class="p-2 rounded border" />
+        <select id="filter" class="p-2 rounded border">
+          <option value="all">All</option>
+          <option value="done">Done</option>
+          <option value="undone">Undone</option>
+        </select>
+      </div>
+      <div class="flex gap-2">
+        <button id="export" class="px-3 py-2 rounded border">Export CSV</button>
+        <label class="px-3 py-2 rounded border cursor-pointer">
+          Import CSV
+          <input id="import" type="file" accept=".csv" class="hidden" />
+        </label>
+        <button id="clear-all" class="px-3 py-2 rounded border text-red-600">Clear All</button>
+      </div>
+    </section>
+
+    <ul id="list" class="space-y-2"></ul>
+
+    <footer class="text-sm text-gray-500 mt-6">Tip: Data is stored locally in your browser.</footer>
+  </div>
+
+  <script>
+    let items = JSON.parse(localStorage.getItem('tracker_items_v1') || '[]');
+    let editingId = null;
+
+    const form = document.getElementById('tracker-form');
+    const title = document.getElementById('title');
+    const notes = document.getElementById('notes');
+    const due = document.getElementById('due');
+    const tags = document.getElementById('tags');
+    const list = document.getElementById('list');
+    const search = document.getElementById('search');
+    const filter = document.getElementById('filter');
+    const stats = document.getElementById('stats');
+
+    function save() {
+      localStorage.setItem('tracker_items_v1', JSON.stringify(items));
+      render();
+    }
+
+    function resetForm() {
+      editingId = null;
+      title.value = notes.value = tags.value = '';
+      due.value = '';
+      form.querySelector('button[type="submit"]').textContent = 'Add';
+    }
+
+    function addOrUpdate(e) {
+      e.preventDefault();
+      if (!title.value.trim()) return;
+
+      const tagList = tags.value.split(',').map(t => t.trim()).filter(Boolean);
+
+      if (editingId) {
+        items = items.map(it => it.id === editingId ? {...it, title: title.value, notes: notes.value, due: due.value || null, tags: tagList} : it);
+      } else {
+        items.unshift({
+          id: Date.now().toString(36)+Math.random().toString(36).slice(2,8),
+          title: title.value.trim(),
+          notes: notes.value.trim(),
+          createdAt: new Date().toISOString(),
+          due: due.value || null,
+          tags: tagList,
+          done: false
+        });
+      }
+
+      resetForm();
+      save();
+    }
+
+    function toggleDone(id) {
+      items = items.map(it => it.id === id ? {...it, done: !it.done} : it);
+      save();
+    }
+
+    function removeItem(id) {
+      if (!confirm('Delete this item?')) return;
+      items = items.filter(it => it.id !== id);
+      save();
+    }
+
+    function startEdit(item) {
+      editingId = item.id;
+      title.value = item.title;
+      notes.value = item.notes;
+      due.value = item.due || '';
+      tags.value = (item.tags || []).join(', ');
+      form.querySelector('button[type="submit"]').textContent = 'Save';
+    }
+
+    function exportCSV() {
+      const rows = [
+        ['id','title','notes','createdAt','due','tags','done'],
+        ...items.map(it => [it.id,it.title,it.notes||'',it.createdAt,it.due||'',(it.tags||[]).join(';'),it.done?'1':'0'])
+      ];
+      const csv = rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv],{type:'text/csv;charset=utf-8;'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href=url; a.download='tracker_export.csv'; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importCSV(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = reader.result;
+        const lines = text.split(/\r?\n/).filter(Boolean);
+        const data = lines.slice(1).map(ln => {
+          const cols = ln.split(/","/).map(c=>c.replace(/^"|"$/g,''));
+          return {
+            id: cols[0] || Date.now().toString(36)+Math.random().toString(36).slice(2,8),
+            title: cols[1] || '',
+            notes: cols[2] || '',
+            createdAt: cols[3] || new Date().toISOString(),
+            due: cols[4] || null,
+            tags: (cols[5]||'').split(';').filter(Boolean),
+            done: cols[6] === '1'
+          };
+        });
+        items = [...data, ...items];
+        save();
+      };
+      reader.readAsText(file);
+    }
+
+    function render() {
+      const q = search.value.toLowerCase();
+      const f = filter.value;
+      const filtered = items.filter(it => {
+        if (f==='done' && !it.done) return false;
+        if (f==='undone' && it.done) return false;
+        if (q && !(`${it.title} ${it.notes} ${(it.tags||[]).join(' ')}`.toLowerCase().includes(q))) return false;
+        return true;
+      });
+
+      stats.textContent = `${items.length} items • ${items.filter(i=>i.done).length} done`;
+
+      list.innerHTML = filtered.map(it => `
+        <li class="p-4 bg-white rounded shadow flex justify-between items-start ${it.done ? 'opacity-70' : ''}">
+          <div>
+            <div class="flex items-baseline gap-3">
+              <h3 class="font-semibold">${it.title}</h3>
+              ${it.due ? `<div class="text-sm text-gray-500">due ${new Date(it.due).toLocaleDateString()}</div>` : ''}
+              <div class="text-xs ml-2 px-2 py-0.5 rounded bg-gray-100 text-gray-700">${(it.tags||[]).join(', ')}</div>
+            </div>
+            ${it.notes ? `<p class="text-sm text-gray-600 mt-1 whitespace-pre-wrap">${it.notes}</p>` : ''}
+            <div class="text-xs text-gray-400 mt-2">Created ${new Date(it.createdAt).toLocaleString()}</div>
+          </div>
+          <div class="flex flex-col items-end gap-2">
+            <button onclick="toggleDone('${it.id}')" class="px-2 py-1 rounded border">${it.done ? 'Undone' : 'Done'}</button>
+            <div class="flex gap-2">
+              <button onclick='startEdit(${JSON.stringify(it)})' class="px-2 py-1 rounded border">Edit</button>
+              <button onclick="removeItem('${it.id}')" class="px-2 py-1 rounded border text-red-600">Delete</button>
+            </div>
+          </div>
+        </li>
+      `).join('');
+    }
+
+    form.addEventListener('submit', addOrUpdate);
+    document.getElementById('clear-form').addEventListener('click', resetForm);
+    document.getElementById('export').addEventListener('click', exportCSV);
+    document.getElementById('import').addEventListener('change', e => importCSV(e.target.files[0]));
+    document.getElementById('clear-all').addEventListener('click', ()=>{
+      if(confirm('Clear all items?')) { items=[]; save(); }
+    });
+    search.addEventListener('input', render);
+    filter.addEventListener('change', render);
+
+    render();
+  </script>
+</body>
+</html>
